@@ -425,7 +425,13 @@ async function handleCommand(
         '',
         '/bot help',
         '/bot status',
-        '/bot summary <cerere>'
+        '/bot summary <cerere>',
+ '/bot summary from YYYY-MM-DD',
+ '/bot summary last 7d',
+ '/bot summary last 24h',
+ '',
+ 'Exemplu: /bot summary last 7d decizii',
+ 'Limita: 400 KB per analiza.'
       ].join('\n')
     );
 
@@ -457,22 +463,69 @@ async function handleCommand(
         'Analizez...'
       );
 
-      const parameters = {
-        input,
+     
+ const MAX_WORKIQ_BYTES = 400 * 1024;
 
-        requestedFromGroup:
-          groupId,
+ let since = null;
+ let summaryInput = input;
 
-        requestedBy:
-          msg.author ||
-          msg.from,
+ const fromMatch =
+   input.match(/^from\s+(\d{4}-\d{2}-\d{2})(?:\s+(.*))?$/i);
 
-        requestedAt:
-          msg.timestamp,
+ const lastMatch =
+   input.match(/^last\s+(\d+)(h|d)(?:\s+(.*))?$/i);
 
-        messages:
-          db.data.messages
-      };
+ if (fromMatch) {
+   const date = new Date(fromMatch[1] + 'T00:00:00+02:00');
+
+   if (Number.isNaN(date.getTime())) {
+     await client.sendMessage(groupId, 'Data invalida.');
+     return true;
+   }
+
+   since = date.getTime() / 1000;
+   summaryInput = fromMatch[2] || '';
+ } else if (lastMatch) {
+   const amount = Number(lastMatch[1]);
+   const unit = lastMatch[2].toLowerCase();
+
+   if (!Number.isSafeInteger(amount) || amount <= 0) {
+     await client.sendMessage(groupId, 'Interval invalid.');
+     return true;
+   }
+
+   since = Date.now() / 1000 -
+     amount * (unit === 'd' ? 86400 : 3600);
+
+   summaryInput = lastMatch[3] || '';
+ }
+
+ const messages = db.data.messages.filter(m =>
+   since === null || Number(m.timestamp) >= since
+ );
+
+ const payloadBytes =
+   Buffer.byteLength(JSON.stringify(messages), 'utf8');
+
+ console.log(
+   `SUMMARY_CONTEXT messages=${messages.length} bytes=${payloadBytes}`
+ );
+
+ if (payloadBytes > MAX_WORKIQ_BYTES) {
+   await client.sendMessage(
+     groupId,
+     `Analiza depaseste limita de 400 KB (${Math.round(payloadBytes / 1024)} KB). Restrange intervalul cu /bot summary from YYYY-MM-DD sau /bot summary last 7d.`
+   );
+   return true;
+ }
+
+ const parameters = {
+   input: summaryInput,
+   requestedFromGroup: groupId,
+   requestedBy: msg.author || msg.from,
+   requestedAt: msg.timestamp,
+   messages
+ };
 
       console.log(
         `SUMMARY_REQUEST group=${groupId} messages=${parameters.messages.length}`
